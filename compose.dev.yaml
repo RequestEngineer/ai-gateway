@@ -1,0 +1,7 @@
+services:
+  mailpit:
+    ports: [127.0.0.1:11025:1025]
+  postgres:
+    ports: [127.0.0.1:55433:5432]
+  redis:
+    ports: [127.0.0.1:56379:6379]

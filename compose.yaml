@@ -1,0 +1,131 @@
+name: ai-gateway
+x-runtime: &runtime
+  DATABASE_URL: postgresql://gateway:${POSTGRES_PASSWORD:?Run node scripts/setup.mjs first}@postgres:5432/gateway
+  APP_SECRET: ${APP_SECRET:?Run node scripts/setup.mjs first}
+  PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
+  DATABASE_SCHEMA: ${DATABASE_SCHEMA:-public}
+  REDIS_URL: redis://redis:6379
+  ATMOROUTER_API_KEY: ${ATMOROUTER_API_KEY:-}
+  KIE_API_KEY: ${KIE_API_KEY:-}
+  ATMO_BASE_URL: ${ATMO_BASE_URL:-https://atmorouter.dev}
+  KIE_BASE_URL: ${KIE_BASE_URL:-https://api.kie.ai}
+  MEDIA_DIRECTORY: /data/media
+  MEDIA_DOWNLOAD_HOSTS: ${MEDIA_DOWNLOAD_HOSTS:-file.aiquickdraw.com,tempfile.aiquickdraw.com}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_BUCKET: ${S3_BUCKET:-gateway-media}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  TRUST_PROXY: "true"
+  MAIL_MODE: ${MAIL_MODE:-preview}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  MAIL_FROM: ${MAIL_FROM:-no-reply@gateway.local}
+x-backend: &backend
+  image: ai-gateway-api:local
+  environment: *runtime
+  restart: unless-stopped
+  stop_grace_period: 30s
+
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    command: [--disable-version-check, --max-age, 1d, --max, "500", --quiet]
+    ports:
+      - 127.0.0.1:${MAIL_PREVIEW_PORT:-8025}:8025
+    healthcheck:
+      test: [CMD, /mailpit, readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_DB: gateway
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run node scripts/setup.mjs first}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:8-alpine
+    command: [redis-server, --appendonly, "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    <<: *backend
+    command: [node, dist/apps/api/src/cli.js, migrate]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *backend
+    build:
+      context: .
+      target: runtime
+    volumes:
+      - media_data:/data/media
+      - ./.local:/app/.local
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  worker:
+    <<: *backend
+    command: [node, dist/apps/worker/src/main.js]
+    volumes:
+      - media_data:/data/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  web:
+    image: ai-gateway-web:local
+    build:
+      context: .
+      target: web
+    ports:
+      - 127.0.0.1:${GATEWAY_PORT:-8080}:8080
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8080/health]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_data:

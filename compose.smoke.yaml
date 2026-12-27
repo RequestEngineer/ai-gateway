@@ -1,0 +1,14 @@
+# Test-only image: fake upstream HTTP services run inside an isolated schema.
+# Never use this override for customer traffic.
+services:
+  api:
+    image: ai-gateway-fixture:local
+    build:
+      target: build
+    command: [node, --import, tsx, tests/fixtures/compose-server.ts]
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./.local:/app/.local
+  worker:
+    profiles: [not-used-by-smoke]

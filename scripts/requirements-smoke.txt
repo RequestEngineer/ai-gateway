@@ -1,0 +1,2 @@
+openai==3.42.1
+anthropic==2.4.0
